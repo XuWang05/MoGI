@@ -1,0 +1,3 @@
+# Optional dependencies for loading the eight frozen graph predictors.
+torch==2.8.0
+torch-geometric==2.7.0
