@@ -1,0 +1,4 @@
+method,depth_percent,rows,mean_local_loss_benefit,mean_harmful_selection_rate
+posterior_rank_consensus,5,240,0.13137900405300645,0.18560606060606058
+posterior_rank_consensus,10,240,0.08637677634834681,0.1736742424242424
+posterior_rank_consensus,20,240,0.05072945190226435,0.17035984848484845

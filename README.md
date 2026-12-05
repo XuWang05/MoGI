@@ -1,55 +1,64 @@
 # MoGI
 
-Minimal code and data for reproducing the main learned-predictor comparison in
-*Measuring the Influence of Modality-Specific Node Representations on Graphs*.
+Code and replay data for *Measuring the Influence of Modality-Specific Node
+Representations on Graph*.
 
 ## News
 
 - 🎉 MoGI was accepted to [AAAI-27](https://aaai.org/conference/aaai/aaai-27/)!
 
-## Run
+## Replay the MoGI results
+
+Use Python 3.10 and a checkout that includes the data directory.
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 python main.py
 ```
 
-The command first reconstructs every final MoGI score from its two directional
-graph-response readings, then rebuilds the 5%, 10%, and 20% top-prefix results
-from the packaged candidate scores and held-out utilities. It checks both stages
-against the reported values and writes `results/reproduced_summary.csv`. A
-successful run ends with `PASS: reported results reproduced exactly`.
+The entry point reproduces the MoGI row of camera-ready Table 1 at the 5%, 10%,
+and 20% ranking cutoffs. It orders the saved MoGI scores within each modality,
+uses ascending node ID to break ties, and averages the held-out utility of the top
+11, 22, or 44 candidates. It checks the means and the shares of loss-reducing
+replacements against the reported summary and writes `results/reproduced_summary.csv`.
 
-To inspect or load the frozen predictor architectures, install the optional
-model stack with `pip install -r requirements-models.txt` and import
-`build_predictor` or `load_predictor_checkpoint` from `src.predictors`.
-Checkpoint loading is strict, so an architecture mismatch fails immediately.
+The replay uses MoGI's frozen scores and per-candidate held-out utilities from
+120 camera-ready settings (five graphs, eight predictors, and three seeds), with
+220 candidates in each modality. The eight predictors are GCN, GraphSAGE, GAT,
+MMGCN, MGAT, LGMRec, DMGC, and DGF.
+
+Use `--data-dir` with another MoGI replay archive. When it contains both saved
+readings, the entry point verifies the equal-rank consensus before evaluating
+the prefixes.
+
+## Method in code
+
+- `src/data.py` propagates the training labels to obtain the class distribution
+  Q, and collects the disjoint source, one-hop, and two-hop target groups.
+- `src/model.py` computes the training-mean reference and replaces one encoded
+  representation at a time with the graph and predictor held fixed.
+- `src/mogi.py` mixes the original probabilities P and Q to form the task
+  posterior R, with weight 0.10 on Q. Its favored-class reading uses the most
+  probable class under R. Its full-distribution reading weights the log-loss
+  change by R over all classes. Equal-rank consensus averages the normalized
+  ranks of the two readings within a modality.
+
+To use the optional frozen predictor definitions, install
+`requirements-models.txt` and import `build_predictor` or
+`load_predictor_checkpoint` from `src.predictors` with your local checkpoints.
+The PyTorch predictors return class logits for `(image, text, edge_index)`.
+Apply softmax over classes before passing predictions to the MoGI scoring code.
 
 ## Layout
 
 ```text
-main.py              one command-line entry point
-src/data.py          input loading and protocol checks
-src/model.py         frozen-predictor reference-replacement interface
-src/mogi.py          MoGI graph-response score and rank consensus
-src/evaluation.py    top-prefix evaluation and result verification
-src/predictors/      exact eight-predictor inference definitions and loader
-data/                exact score, utility, and reported-summary inputs
+main.py                        MoGI replay entry point
+src/evaluation.py              Top-prefix evaluation and summary verification
+src/predictors/                Eight frozen predictor definitions and loader
+data/candidate_scores.csv.gz   Frozen camera-ready MoGI scores
+data/heldout_utility.csv.gz     Cross-entropy changes after singleton replacement
+data/reported_summary.csv      Three verified camera-ready MoGI results
 ```
-
-The benchmark uses five public multimodal graphs, eight frozen predictors
-(GCN, GraphSAGE, GAT, MMGCN, MGAT, LGMRec, DMGC, and DGF), three seeds, two
-modalities, and 220 candidates per dataset--predictor--seed job. Their exact
-inference architectures, common classification head, deterministic LGMRec
-evaluation path, and strict checkpoint loader are included in
-`src/predictors/`. The optional model dependencies and the versions used for
-the experiments are listed in `requirements-models.txt`.
-
-The large public graph tensors and trained checkpoints are not duplicated in
-this review archive because the collection exceeds the upload limit. The
-packaged structured inputs are the exact outputs of those frozen predictor runs;
-`main.py` independently reconstructs the ranking-prefix evaluation used for
-the paper.
 
 ## Public datasets
 

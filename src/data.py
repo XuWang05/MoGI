@@ -7,14 +7,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .mogi import EPS, HARD_METHOD, MOGI_METHOD, SOFT_METHOD
+
 
 DATASETS = {"SemArt", "Grocery", "Toys", "Movies", "RedditS"}
 PREDICTORS = {"gcn", "graphsage", "gat", "mmgcn", "mgat", "lgmrec", "dmgc", "dgf"}
 SEEDS = {44, 45, 46}
 MODALITIES = {"text", "image"}
-EXPECTED_CANDIDATES_PER_METHOD = 52_800
+CANDIDATES_PER_MODALITY = 220
 KEY_COLUMNS = ["dataset", "seed", "backbone", "node", "modality"]
-EPS = 1e-9
+CONTEXT_COLUMNS = ["dataset", "seed", "backbone", "modality"]
+EXPECTED_CONTEXTS = len(DATASETS) * len(PREDICTORS) * len(SEEDS) * len(MODALITIES)
+EXPECTED_CANDIDATES_PER_METHOD = EXPECTED_CONTEXTS * CANDIDATES_PER_MODALITY
 
 
 def propagate_training_labels(
@@ -26,7 +30,7 @@ def propagate_training_labels(
     steps: int = 5,
     restart: float = 0.15,
 ) -> np.ndarray:
-    """Construct MoGI's task posterior direction from training labels only."""
+    """Return the propagated class distribution Q using training labels only."""
     seed = np.zeros((len(labels), num_classes), dtype=np.float32)
     seed[train_indices, labels[train_indices]] = 1.0
     scores = seed.copy()
@@ -66,9 +70,15 @@ def target_shells(
 
 
 def _read_csv(path: Path) -> pd.DataFrame:
-    if not path.is_file():
-        raise FileNotFoundError(f"missing packaged input: {path}")
-    return pd.read_csv(path)
+    compressed = path.with_suffix(path.suffix + ".gz")
+    if compressed.is_file():
+        return pd.read_csv(compressed)
+    if path.is_file():
+        return pd.read_csv(path)
+    raise FileNotFoundError(
+        f"Missing {path.name} or {compressed.name} in {path.parent}. "
+        "Use the code and data archive, including its data directory."
+    )
 
 
 def load_benchmark(data_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -82,6 +92,16 @@ def load_benchmark(data_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataF
         raise ValueError("candidate_scores.csv has an invalid schema")
     if not required_utility.issubset(utility.columns):
         raise ValueError("heldout_utility.csv has an invalid schema")
+    # Read MoGI alone even when the supplied archive has additional score rows.
+    readings = {HARD_METHOD, SOFT_METHOD}
+    mogi_methods = {MOGI_METHOD, *readings}
+    scores = scores.loc[scores["method"].isin(mogi_methods)].copy()
+    methods = set(scores["method"])
+    if methods not in ({MOGI_METHOD}, mogi_methods):
+        raise ValueError("provide MoGI scores and, optionally, both directional readings")
+    if "method" not in expected:
+        raise ValueError("reported_summary.csv has an invalid schema")
+    expected = expected.loc[expected["method"].isin(methods)].copy()
     if scores.duplicated(KEY_COLUMNS + ["method"]).any():
         raise ValueError("duplicate candidate score rows")
     if utility.duplicated(KEY_COLUMNS).any():
@@ -100,11 +120,10 @@ def load_benchmark(data_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataF
     if set(scores["modality"]) != MODALITIES:
         raise ValueError("modality coverage mismatch")
 
-    method_counts = scores.groupby("method").size()
-    if len(method_counts) != 9 or set(method_counts.to_list()) != {
-        EXPECTED_CANDIDATES_PER_METHOD
-    }:
-        raise ValueError("method or candidate coverage mismatch")
+    context_counts = scores.groupby(CONTEXT_COLUMNS + ["method"]).size()
+    if (len(context_counts) != EXPECTED_CONTEXTS * len(methods) or
+            not context_counts.eq(CANDIDATES_PER_MODALITY).all()):
+        raise ValueError("each MoGI score must rank 220 candidates in all 240 modality contexts")
     if len(utility) != EXPECTED_CANDIDATES_PER_METHOD:
         raise ValueError("held-out utility coverage mismatch")
     return scores, utility, expected

@@ -7,32 +7,22 @@ import math
 import numpy as np
 import pandas as pd
 
+from .mogi import HARD_METHOD, MOGI_METHOD, SOFT_METHOD
+
 
 KEYS = ["dataset", "seed", "backbone", "node", "modality"]
 GROUPS = ["dataset", "seed", "backbone", "modality", "method"]
 DEPTHS = (5, 10, 20)
-MOGI = "posterior_rank_consensus"
-COMPARATORS = (
-    "feature_ablation",
-    "grouped_shapley",
-    "integrated_gradients",
-    "gnnexplainer",
-    "goat_reference_direct_term",
-)
-MAIN_METHODS = (*COMPARATORS, MOGI)
 DISPLAY_NAMES = {
-    "feature_ablation": "Feature Ablation",
-    "grouped_shapley": "Grouped Shapley",
-    "integrated_gradients": "Integrated Gradients",
-    "gnnexplainer": "GNNExplainer",
-    "goat_reference_direct_term": "GOAt direct term",
-    MOGI: "MoGI",
+    MOGI_METHOD: "MoGI",
+    HARD_METHOD: "Favored-class reading",
+    SOFT_METHOD: "Full-distribution reading",
 }
 
 
 def evaluate_prefixes(scores: pd.DataFrame, utility: pd.DataFrame) -> pd.DataFrame:
     """Rank within each modality and recompute every reported prefix metric."""
-    merged = scores.merge(utility, on=KEYS, validate="many_to_one")
+    merged = scores.merge(utility, on=KEYS, how="left", validate="many_to_one")
     if merged["local_loss_benefit"].isna().any():
         raise ValueError("a candidate is missing held-out utility")
 
@@ -40,7 +30,7 @@ def evaluate_prefixes(scores: pd.DataFrame, utility: pd.DataFrame) -> pd.DataFra
     for key, group in merged.groupby(GROUPS, sort=True):
         ordered = group.sort_values(["score", "node"], ascending=[False, True])
         for depth in DEPTHS:
-            k = max(1, math.ceil(len(ordered) * depth / 100.0))
+            k = min(len(ordered), max(5, math.ceil(len(ordered) * depth / 100.0)))
             chosen = ordered.head(k)
             contexts.append(
                 {
@@ -79,25 +69,18 @@ def verify_reported_summary(reproduced: pd.DataFrame, expected: pd.DataFrame) ->
     ):
         raise AssertionError("reported result keys or row counts do not match")
     for column in ("mean_local_loss_benefit", "mean_harmful_selection_rate"):
-        error = np.max(np.abs(left[column].to_numpy() - right[column].to_numpy()))
+        actual = left[column].to_numpy()
+        target = right[column].to_numpy()
+        if not np.isfinite(actual).all() or not np.isfinite(target).all():
+            raise ValueError(f"{column} contains a non-finite value")
+        error = np.max(np.abs(actual - target))
         if error > 1e-12:
             raise AssertionError(f"{column} mismatch: max absolute error {error:.3e}")
 
 
-def assert_main_result(summary: pd.DataFrame) -> None:
-    indexed = summary.set_index(["method", "depth_percent"])
-    for depth in DEPTHS:
-        mogi = indexed.loc[(MOGI, depth), "mean_local_loss_benefit"]
-        if not all(
-            mogi > indexed.loc[(method, depth), "mean_local_loss_benefit"]
-            for method in COMPARATORS
-        ):
-            raise AssertionError(f"MoGI is not the aggregate leader at {depth}%")
-
-
 def format_main_table(summary: pd.DataFrame) -> str:
     table = summary.pivot(index="method", columns="depth_percent", values="mean_local_loss_benefit")
-    order = [method for method in MAIN_METHODS if method in table.index]
+    order = [method for method in DISPLAY_NAMES if method in table.index]
     table = table.loc[order, list(DEPTHS)].rename(index=DISPLAY_NAMES)
     table.columns = [f"{depth}%" for depth in DEPTHS]
     return table.to_string(float_format=lambda value: f"{value:.6f}")

@@ -9,6 +9,7 @@ import pandas as pd
 POSTERIOR_WEIGHT = 0.10
 HARD_WEIGHT = 0.50
 SOFT_WEIGHT = 0.50
+EPS = 1e-9
 HARD_METHOD = "posterior_targeted_probability_drop_beta_0.10"
 SOFT_METHOD = "posterior_expected_log_loss_beta_0.10"
 MOGI_METHOD = "posterior_rank_consensus"
@@ -19,21 +20,26 @@ def graph_response_readings(
     replaced_probabilities: np.ndarray,
     propagated_training_labels: np.ndarray,
 ) -> tuple[float, float]:
-    """Compute MoGI's directed readings over one graph target shell."""
-    p = np.asarray(original_probabilities, dtype=np.float64)
-    q = np.asarray(replaced_probabilities, dtype=np.float64)
-    labels = np.asarray(propagated_training_labels, dtype=np.float64)
-    if p.shape != q.shape or p.shape != labels.shape or p.ndim != 2:
-        raise ValueError("all probability arrays must have the same [targets, classes] shape")
-    if np.any(p <= 0) or np.any(q <= 0):
-        raise ValueError("predictor probabilities must be strictly positive")
+    """Return the favored-class and full-distribution readings on the retained targets.
 
-    posterior = (1.0 - POSTERIOR_WEIGHT) * p + POSTERIOR_WEIGHT * labels
+    Inputs correspond to P, P^{-e}, and Q in the paper. The mixture R is the
+    task posterior. Held-out labels are not used by either reading.
+    """
+    p = np.asarray(original_probabilities, dtype=np.float64)
+    replaced = np.asarray(replaced_probabilities, dtype=np.float64)
+    q = np.asarray(propagated_training_labels, dtype=np.float64)
+    if p.ndim != 2 or p.size == 0 or p.shape != replaced.shape or p.shape != q.shape:
+        raise ValueError("probability arrays must have the same nonempty [targets, classes] shape")
+    if any(np.any(values < 0) or not np.isfinite(values).all() for values in (p, replaced, q)):
+        raise ValueError("probabilities must be finite and nonnegative")
+    p = np.maximum(p, EPS)
+    replaced = np.maximum(replaced, EPS)
+    posterior = (1.0 - POSTERIOR_WEIGHT) * p + POSTERIOR_WEIGHT * q
     target_class = posterior.argmax(axis=1)
     row = np.arange(len(p))
-    targeted_drop = np.mean(p[row, target_class] - q[row, target_class])
+    targeted_drop = np.mean(p[row, target_class] - replaced[row, target_class])
     expected_log_loss_change = np.mean(
-        np.sum(posterior * (np.log(p) - np.log(q)), axis=1)
+        np.sum(posterior * (np.log(p) - np.log(replaced)), axis=1)
     )
     return float(targeted_drop), float(expected_log_loss_change)
 
