@@ -5,7 +5,7 @@ Representations on Graph*.
 
 ## News
 
-- 🎉 MoGI was accepted to [AAAI-27](https://aaai.org/conference/aaai/aaai-27/)!
+- 🎉 MoGI was accepted to AAAI-27!
 
 ## Replay the MoGI results
 
