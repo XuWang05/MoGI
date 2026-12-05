@@ -3,6 +3,10 @@
 Minimal code and data for reproducing the main learned-predictor comparison in
 *Measuring the Influence of Modality-Specific Node Representations on Graphs*.
 
+## News
+
+- 🎉 MoGI was accepted to [AAAI-27](https://aaai.org/conference/aaai/aaai-27/)!
+
 ## Run
 
 ```bash
